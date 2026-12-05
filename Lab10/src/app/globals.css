@@ -1,0 +1,140 @@
+@import "tailwindcss";
+
+/* ───────────────────────── Design tokens ─────────────────────────
+   Near-black canvas, one step lighter cards, hairline borders, one
+   vibrant green for "normal/ok" and brand accents. Status colours are
+   reserved for state; chart series use their own hue so a line is
+   never mistaken for a status. */
+@theme {
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, monospace;
+
+  --color-ink-950: #090b0a;
+  --color-ink-900: #101312;
+  --color-ink-850: #141817;
+  --color-ink-800: #1b201e;
+  --color-ink-700: #252b28;
+  --color-line: #222826;
+  --color-line-strong: #323a36;
+
+  --color-fg: #eef2ef;
+  --color-fg-muted: #a1aaa5;
+  --color-fg-subtle: #75807a;
+
+  --color-accent: #5fe08b;
+  --color-accent-ink: #04210f;
+  --color-ok: #5fe08b;
+  --color-warn: #f4b740;
+  --color-crit: #f0614f;
+  /* The age readout keeps this red even when the rest of the UI desaturates. */
+  --color-alarm: #ff5a4a;
+
+  --color-series-1: #6cb6f5;
+  --color-series-2: #c79bf2;
+
+  --radius-card: 1.125rem;
+  --ease-soft: cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+/* Stale data: every token loses its colour, except the alarm red. */
+[data-stale="true"] {
+  --color-accent: #7f8a84;
+  --color-ok: #7f8a84;
+  --color-warn: #97907f;
+  --color-crit: #9a8580;
+  --color-series-1: #7c868d;
+  --color-series-2: #8a8590;
+  --color-fg: #c3c9c5;
+}
+
+html {
+  background: var(--color-ink-950);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background:
+    radial-gradient(1200px 500px at 85% -10%, rgb(95 224 139 / 0.06), transparent 60%),
+    var(--color-ink-950);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer base {
+  /* Lets the stale/fresh token swap fade instead of snapping. Utilities still win. */
+  .tokens-animate,
+  .tokens-animate * {
+    transition-property: color, background-color, border-color, fill, stroke;
+    transition-duration: 600ms;
+    transition-timing-function: var(--ease-soft);
+  }
+}
+
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}
+
+/* Suspect channel: dashed, dimmed, labelled. */
+.suspect {
+  border-style: dashed !important;
+  border-color: var(--color-warn) !important;
+}
+.suspect .suspect-dim {
+  opacity: 0.45;
+}
+
+.scroll-x {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(4px);
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.8);
+}
+
+/* Recharts: recessive axes and grid. */
+.recharts-cartesian-axis-tick-value,
+.recharts-polar-angle-axis-tick-value {
+  fill: var(--color-fg-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.recharts-cartesian-grid line {
+  stroke: var(--color-line);
+}
+.recharts-surface:focus {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
