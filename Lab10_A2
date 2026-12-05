@@ -1,0 +1,140 @@
+/* ===== CONFIG ===== */
+const BASE  = "https://lab10iot-b0e49-default-rtdb.asia-southeast1.firebasedatabase.app";
+const NODE  = "aws01";
+const TOKEN = "";                 // leave "" if rules are open
+const EXPECTED_INTERVAL_S = 60;   // node publishes every 60 s
+const STALE_AFTER_S = 180;        // 3 missed cycles
+const LIVE_POLL_MS = 10000;
+const HIST_POLL_MS = 60000;
+ 
+/* Alerts: thresholds from 12 h of observed readings (Dec 4): max 29.03 C, max 68.6 %RH */
+const ALERTS = [
+  { id:"tempHigh", name:"High temperature", field:"tempC", unit:"C", dir:"above",
+    trigger:29.5, release:29.0, severity:"warning", recipient:"Jan Wayne (node owner)", view:"#history" },
+  { id:"humHigh",  name:"High humidity",    field:"humPct", unit:"%", dir:"above",
+    trigger:70.0, release:68.0, severity:"info",    recipient:"Jan Wayne (node owner)", view:"#history" }
+];
+/* ================== */
+ 
+const auth = TOKEN ? `auth=${TOKEN}` : "";
+const q = (s) => s + (auth ? (s.includes("?") ? "&" : "?") + auth : "");
+ 
+/* Part B - live view */
+async function loadCurrent() {
+  try {
+    const res = await fetch(q(`${BASE}/devices/${NODE}/current.json`));
+    const cur = await res.json();
+    if (!cur) return;
+    setValue('temp', cur.tempC, '°C', cur.flags & 0x01);
+    setValue('hum',  cur.humPct, '%',      cur.flags & 0x02);
+    setValue('pres', cur.presHpa, 'hPa',   cur.flags & 0x04);
+    showAge(cur.ts);
+    checkAlerts(cur);
+  } catch (e) { document.getElementById('age').textContent = 'fetch error'; }
+}
+function setValue(id, v, unit, suspect) {
+  const el = document.getElementById(id);
+  el.textContent = Number(v).toFixed(id === 'pres' ? 1 : 2) + ' ' + unit;
+  el.classList.toggle('suspect', Boolean(suspect));
+}
+ 
+/* Part C - age of data */
+let lastTs = null;
+function showAge(ts) {
+  if (ts) lastTs = ts;
+  if (!lastTs) return;
+  const ageS = Math.round(Date.now() / 1000 - lastTs);
+  document.getElementById('age').textContent =
+    ageS < 90 ? `updated ${ageS} s ago` : `updated ${Math.round(ageS / 60)} min ago`;
+  document.body.classList.toggle('stale', ageS > STALE_AFTER_S);
+}
+setInterval(() => showAge(), 1000);   // age keeps counting even if fetches fail
+ 
+/* Part D - bounded history + gaps + histogram */
+let lineChart, histChart;
+async function loadHistory() {
+  const hours = Number(document.getElementById('hours').value);
+  const since = Math.floor(Date.now() / 1000) - hours * 3600;
+  const url = q(`${BASE}/devices/${NODE}/history.json?orderBy="$key"&startAt="${since}"`);
+  const t0 = performance.now();
+  const rows = Object.values(await (await fetch(url)).json() || {});
+  const ms = Math.round(performance.now() - t0);
+  rows.sort((a, b) => a.ts - b.ts);
+ 
+  const temp = [], hum = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (i && rows[i].ts - rows[i - 1].ts > 2 * EXPECTED_INTERVAL_S) {   // gap -> break the line
+      temp.push({ x: rows[i - 1].ts * 1000 + 1, y: null });
+      hum.push({ x: rows[i - 1].ts * 1000 + 1, y: null });
+    }
+    const tSus = rows[i].flags & 0x01, hSus = rows[i].flags & 0x02;
+    temp.push({ x: rows[i].ts * 1000, y: tSus ? null : rows[i].tempC });
+    hum.push({ x: rows[i].ts * 1000, y: hSus ? null : rows[i].humPct });
+  }
+  document.getElementById('queryMeta').textContent =
+    `${rows.length} records retrieved in ${ms} ms (range: last ${hours} h)`;
+ 
+  const labelFmt = (x) => new Date(x).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  const cfg = {
+    type: 'line',
+    data: { datasets: [
+      { label: 'Temperature (°C)', data: temp, borderColor: '#dc2626', yAxisID: 'y',  pointRadius: 0, spanGaps: false },
+      { label: 'Humidity (%)',          data: hum,  borderColor: '#2563eb', yAxisID: 'y1', pointRadius: 0, spanGaps: false }
+    ]},
+    options: { animation:false, parsing:false, normalized:true,
+      scales: {
+        x:  { type:'linear', ticks:{ callback: labelFmt, maxTicksLimit: 8 } },
+        y:  { position:'left',  title:{ display:true, text:'°C' } },
+        y1: { position:'right', title:{ display:true, text:'%' }, grid:{ drawOnChartArea:false } }
+      },
+      plugins: { tooltip: { callbacks: { title: (it) => new Date(it[0].parsed.x).toLocaleString() } } }
+    }
+  };
+  if (lineChart) { lineChart.data = cfg.data; lineChart.update(); } else lineChart = new Chart(document.getElementById('lineChart'), cfg);
+ 
+  // histogram of temperature, 0.25 C bins
+  const vals = rows.filter(r => !(r.flags & 0x01)).map(r => r.tempC);
+  const BIN = 0.25, bins = {};
+  vals.forEach(v => { const b = (Math.floor(v / BIN) * BIN).toFixed(2); bins[b] = (bins[b] || 0) + 1; });
+  const keys = Object.keys(bins).map(Number).sort((a, b) => a - b);
+  const hcfg = { type: 'bar',
+    data: { labels: keys.map(k => k.toFixed(2)), datasets: [{ label: 'count', data: keys.map(k => bins[k.toFixed(2)]), backgroundColor: '#64748b' }] },
+    options: { animation:false, plugins:{ legend:{ display:false } }, scales:{ x:{ title:{ display:true, text:'°C (0.25 bins)' } }, y:{ title:{ display:true, text:'readings' } } } } };
+  if (histChart) { histChart.data = hcfg.data; histChart.update(); } else histChart = new Chart(document.getElementById('histChart'), hcfg);
+}
+document.getElementById('hours').addEventListener('change', loadHistory);
+ 
+/* Part E - alerts with separated trigger/release thresholds */
+const state = {}; let fired = 0;
+function checkAlerts(cur) {
+  const noSep = document.getElementById('noSep').checked;
+  ALERTS.forEach(a => {
+    const v = cur[a.field];
+    const suspect = (a.field === 'tempC' && cur.flags & 1) || (a.field === 'humPct' && cur.flags & 2);
+    if (v == null || suspect) return;
+    const release = noSep ? a.trigger : a.release;
+    const active = state[a.id] || false;
+    const over = a.dir === 'above' ? v >= a.trigger : v <= a.trigger;
+    const back = a.dir === 'above' ? v <  release   : v >  release;
+    if (!active && over)  { state[a.id] = true;  log(a, v, 'FIRED', release); fired++; }
+    else if (active && back) { state[a.id] = false; log(a, v, 'released', release); }
+  });
+  document.getElementById('alertCount').textContent = `alerts fired this session: ${fired}`;
+}
+function log(a, v, st, release) {
+  const tb = document.getElementById('alertLog');
+  if (tb.querySelector('td[colspan]')) tb.innerHTML = '';
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${new Date().toLocaleTimeString()}</td><td>${a.name}</td>
+    <td class="sev-${a.severity}">${a.severity}</td><td>${Number(v).toFixed(2)} ${a.unit}</td>
+    <td>trigger ${a.dir === 'above' ? '≥' : '≤'} ${a.trigger}, release ${a.dir === 'above' ? '<' : '>'} ${release}</td>
+    <td>${a.recipient}</td><td><a href="${a.view}">open chart</a></td><td>${st}</td>`;
+  tb.prepend(tr);
+  if (st === 'FIRED' && 'Notification' in window && Notification.permission === 'granted')
+    new Notification(`[${a.severity}] ${a.name}`, { body: `${Number(v).toFixed(2)} ${a.unit} (trigger ${a.trigger})` });
+}
+if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+ 
+loadCurrent(); loadHistory();
+setInterval(loadCurrent, LIVE_POLL_MS);
+setInterval(loadHistory, HIST_POLL_MS);
