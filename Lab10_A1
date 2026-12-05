@@ -1,3 +1,14 @@
+/*
+  Lab 10 node - ESP32-C3 + BME280 -> Firebase Realtime Database (REST)
+  Writes:  /devices/<NODE>/current            (latest reading)
+           /devices/<NODE>/history/<ts>       (every reading, key = unix time)
+  Fields:  tempC, humPct, presHpa, ts, flags (bit0 temp, bit1 hum, bit2 pres = suspect)
+ 
+  Wiring BME280: VCC 3V3, GND, SCL GPIO9, SDA GPIO10, CSB 3V3, SDO GND (0x76) or open (0x77)
+  Library: Adafruit BME280 Library
+  Fill in the 4 settings below. Serial Monitor @115200.
+*/
+
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
