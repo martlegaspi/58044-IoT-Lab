@@ -1,0 +1,84 @@
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <Wire.h>
+#include <Adafruit_BME280.h>
+#include <time.h>
+ 
+// ======== FILL THESE IN ========
+const char* WIFI_SSID = "********";
+const char* WIFI_PASS = "********";
+const char* BASE      = "https://lab10iot-b0e49-default-rtdb.asia-southeast1.firebasedatabase.app"; // no trailing slash
+const char* TOKEN     = "";  // leave "" if rules are open
+// ===============================
+const char* NODE = "aws01";
+const uint32_t INTERVAL_S = 60;          // one reading per minute
+ 
+Adafruit_BME280 bme;
+bool bmeOk = false;
+ 
+void connectWiFi() {
+  if (WiFi.status() == WL_CONNECTED) return;
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  Serial.print("WiFi");
+  for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) { delay(500); Serial.print("."); }
+  Serial.println(WiFi.status() == WL_CONNECTED ? " OK " + WiFi.localIP().toString() : " FAILED");
+}
+ 
+bool putJson(const String& path, const String& json) {
+  WiFiClientSecure client;
+  client.setInsecure();                   // skip certificate check (lab use)
+  HTTPClient http;
+  String url = String(BASE) + path + ".json";
+  if (strlen(TOKEN)) url += "?auth=" + String(TOKEN);
+  if (!http.begin(client, url)) return false;
+  http.addHeader("Content-Type", "application/json");
+  int code = http.PUT(json);
+  http.end();
+  Serial.printf("  PUT %s -> %d\n", path.c_str(), code);
+  return code == 200;
+}
+ 
+bool valid(float v, float lo, float hi) { return !isnan(v) && v >= lo && v <= hi; }
+ 
+void setup() {
+  Serial.begin(115200);
+  unsigned long t0 = millis();
+  while (!Serial && millis() - t0 < 4000) delay(10);
+  Wire.begin(10, 9);
+  bmeOk = bme.begin(0x76, &Wire) || bme.begin(0x77, &Wire);
+  Serial.println(bmeOk ? "BME280 OK" : "BME280 NOT FOUND (readings will be flagged suspect)");
+ 
+  connectWiFi();
+  configTime(0, 0, "pool.ntp.org", "time.google.com");   // unix time (UTC)
+  Serial.print("NTP");
+  while (time(nullptr) < 1700000000) { delay(500); Serial.print("."); }
+  Serial.println(" OK");
+}
+ 
+void loop() {
+  static uint32_t last = 0;
+  uint32_t now = time(nullptr);
+  if (last && now - last < INTERVAL_S) { delay(200); return; }
+  last = now;
+ 
+  float t = bmeOk ? bme.readTemperature() : NAN;
+  float h = bmeOk ? bme.readHumidity() : NAN;
+  float p = bmeOk ? bme.readPressure() / 100.0F : NAN;
+ 
+  uint8_t flags = 0;
+  if (!valid(t, -10, 60))    { flags |= 0x01; if (isnan(t)) t = 0; }
+  if (!valid(h, 0, 100))     { flags |= 0x02; if (isnan(h)) h = 0; }
+  if (!valid(p, 870, 1085))  { flags |= 0x04; if (isnan(p)) p = 0; }
+ 
+  String json = "{\"tempC\":" + String(t, 2) + ",\"humPct\":" + String(h, 2) +
+                ",\"presHpa\":" + String(p, 2) + ",\"ts\":" + String(now) +
+                ",\"flags\":" + String(flags) + "}";
+  Serial.printf("[%lu] %s\n", (unsigned long)now, json.c_str());
+ 
+  connectWiFi();
+  if (WiFi.status() == WL_CONNECTED) {
+    putJson("/devices/" + String(NODE) + "/current", json);
+    putJson("/devices/" + String(NODE) + "/history/" + String(now), json);
+  }
+}
